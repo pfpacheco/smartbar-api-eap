@@ -1,0 +1,848 @@
+schema_version: "1.0.0"
+
+metadata:
+  id: SPEC-YAML-SBAR-2026-001
+  name: smart-bar-llm-attendant-mvp
+  title: Smart Bar LLM Attendant MVP — Technical Specification
+  description: >-
+    Machine-readable specification defining functional and non-functional
+    requirements, LLM tool-calling contracts, security constraints,
+    responsible-service policies, MySQL/SQLAlchemy ORM, Elasticsearch, and Redis
+    data architecture, logging, observability, Docker/Kubernetes deployment,
+    LoRA fine-tuning, and automated testing for the Smart Bar LLM Attendant MVP.
+  version: "1.6.1"
+  status: draft_for_review
+  author:
+    name: "Paulo Francesco Pacheco"
+    role: "Python Software Engineer/AI Specialist"
+    email: "pfpacheco@gmail.com"
+  maintainers:
+    - team: "[Paulo Francesco Pacheco, Gemini, Chat GPT]"
+      channel: "[#smart-bar-dev]"
+  organization: "[Client / Organization Name]"
+  license: "Proprietary — Internal Use Only"
+  created_at: "2026-12-30"
+  updated_at: "2026-12-30"
+  tags:
+    - smart-bar
+    - llm-agent
+    - mvp
+    - hospitality
+    - uml-2.5
+    - observability
+    - docker
+    - docker-compose
+    - kubernetes
+    - mysql
+    - sqlalchemy
+    - orm
+    - elasticsearch
+    - redis
+    - testing
+    - lora
+    - fine-tuning
+  related_documents:
+    sow: SOW-SBAR-2026-001
+    project_spec: SPEC-SBAR-2026-001
+  changelog:
+    - version: "1.0.0"
+      date: "2026-12-30"
+      summary: Initial MVP specification with FR/NFR, security, policies, DBs, logs, observability, and UML 2.5 traceability.
+    - version: "1.1.0"
+      date: "2026-12-30"
+      summary: Added mandatory Docker and Kubernetes containerization requirements, including multi-stage Dockerfile build and run sections.
+    - version: "1.2.0"
+      date: "2026-12-30"
+      summary: Adopted MySQL 8.4 as primary relational database, added Elasticsearch 8.x for low-latency search/read acceleration, and expanded Redis 7 as key-value database cache.
+    - version: "1.3.0"
+      date: "2026-12-30"
+      summary: Added SQLAlchemy 2.x ORM representation for relational SQL objects, relationships, and Alembic metadata mapping.
+    - version: "1.4.0"
+      date: "2026-12-30"
+      summary: Added automated testing strategy/CI gates and LoRA LLM fine-tuning specification for inference efficiency and safety alignment.
+    - version: "1.4.1"
+      date: "2026-12-30"
+      summary: Spec review cleanup (PrepStation enum, allergen source-of-truth precision, concurrency clarification, MySQL drivers, tooling parity with pyproject.toml).
+    - version: "1.5.0"
+      date: "2026-12-30"
+      summary: Added multi-stage Dockerfile and compose.yml container runtime topology (api, migrate, mysql, redis-cache, redis-idempotency, elasticsearch).
+    - version: "1.6.0"
+      date: "2026-12-30"
+      summary: Activated OpenAI-compatible HTTP LLM runtime (Ollama 0.40.26 service + llm-pull init job) in compose.yml with grounded tool context and static menu fallback.
+    - version: "1.6.1"
+      date: "2026-12-30"
+      summary: Aligned spec.yml with current pyproject.toml elasticsearch client pin, readiness probe LLM status, and full 8-service compose.yml smoke scope.
+  scope_phase: mvp_phase_1_and_core_phase_2
+  pilot_bounds:
+    venues: 1
+    max_menu_items: 100
+    concurrent_tables: 30 # up to 50 concurrent guest sessions across 30 tables (see NFR performance)
+    target_duration_weeks: 10
+
+architecture_principles:
+  - "LLM handles natural-language dialogue, menu discovery, and flavor pairing."
+  - "Deterministic backend services enforce pricing, inventory, safety gates, and transactions."
+  - "Zero-trust LLM boundary: model outputs can never bypass age gates, modify prices, or fabricate allergens."
+  - "Graceful degradation: fall back to cached static digital menu within 3.0s of LLM/network degradation."
+
+functional_requirements:
+  - id: FR-001
+    name: Guest QR Mobile Web Chat
+    milestone: M4
+    priority: must_have
+    description: Responsive PWA launched from table/barstool QR codes with no app install required.
+    acceptance_criteria:
+      - Automatic guest language detection and response matching.
+      - Accessible readout of ingredients, ABV, standard drinks, and allergens.
+      - Automatic switch to cached static digital menu when LLM API fails or exceeds 3.0s.
+
+  - id: FR-002
+    name: LLM Orchestrator & Tool Router
+    milestone: M3
+    priority: must_have
+    description: Dialogue orchestrator invoking a tool-capable LLM restricted to structured JSON tool calls.
+    acceptance_criteria:
+      - Supports streaming Server-Sent Events (SSE) for low perceived latency.
+      - Validates all LLM tool arguments against strict JSON schemas before execution.
+      - Rejects free-form price, stock, or allergen claims not sourced from tool outputs.
+
+  - id: FR-003
+    name: Menu, Recipe & Live Inventory Service
+    milestone: M2
+    priority: must_have
+    description: Authoritative backend catalog for drinks, recipes, ABV, standard-drink units, and live stock status.
+    acceptance_criteria:
+      - Supports real-time in-stock / out-of-stock toggles from staff console.
+      - Maps every MenuItem to explicit Ingredient rows and standardized allergen codes.
+      - Excludes out-of-stock items from ordering and active recommendations.
+
+  - id: FR-004
+    name: Policy, Safety & Responsible Service Guardrail Engine
+    milestone: M3
+    priority: must_have
+    description: Deterministic rule engine executed prior to every order submission.
+    acceptance_criteria:
+      - Blocks alcoholic items unless tab.guest_verified_age is true.
+      - Tracks rolling standard-drink totals per tab and enforces configurable venue caps.
+      - Cross-checks guest allergen exclusions directly against recipe ingredients in DB.
+      - Silently flags and escalates intoxication signals or hostile tone without arguing.
+
+  - id: FR-005
+    name: KDS & Staff Escalation Console
+    milestone: M4
+    priority: must_have
+    description: Real-time bartender tablet interface for order fulfillment and human-in-the-loop control.
+    acceptance_criteria:
+      - Groups confirmed tickets by prep_station (DRAFT, COCKTAIL, MOCKTAIL, KITCHEN).
+      - Displays 1-sentence AI summary for escalated sessions and allows one-tap claim.
+      - Enables staff to pause/resume AI on any table and perform authorized overrides.
+
+  - id: FR-006
+    name: POS / Tab Integration Connector
+    milestone: M4
+    priority: must_have
+    description: Adapter connecting open tabs and order tickets to the venue POS via webhook/REST API.
+    acceptance_criteria:
+      - Uses idempotency keys on all tab mutations and order submissions.
+      - Supports standalone KDS-only pilot fallback mode if POS API access is delayed.
+
+  - id: FR-007
+    name: Operational Analytics & Reporting
+    milestone: M5
+    priority: should_have
+    description: Anonymized reporting for pilot evaluation and demand tracking.
+    acceptance_criteria:
+      - Reports order volume, escalation rate, fallback count, p50/p95 latency, and popular pairings.
+      - Stores no raw guest PII, voice recordings, or ID images.
+
+llm_tools:
+  - name: search_menu
+    stereotype: LLMTool
+    method: GET
+    path: /api/v1/menu
+    auth: session_jwt
+    read_only: true
+    max_latency_ms: 250
+    parameters:
+      - query
+      - tags[]
+      - max_abv
+      - exclude_allergens[]
+
+  - name: get_recommendation
+    stereotype: LLMTool
+    method: POST
+    path: /api/v1/recommend
+    auth: session_jwt
+    read_only: true
+    max_latency_ms: 350
+    parameters:
+      - flavor_notes[]
+      - base_spirit
+      - price_tier
+    constraints:
+      - Only returns items where in_stock == true.
+
+  - name: validate_order
+    stereotype: SafetyGate
+    method: POST
+    path: /api/v1/orders/validate
+    auth: session_jwt
+    hard_block: true
+    escalate_on_fail: true
+    audit_level: full
+    parameters:
+      - items[]
+      - table_id
+      - guest_id
+
+  - name: update_tab
+    stereotype: IdempotentEndpoint
+    method: PATCH
+    path: /api/v1/tabs/{tab_id}
+    auth: session_jwt
+    idempotency_key_header: Idempotency-Key
+    ttl_seconds: 86400
+    retry_safe: true
+    parameters:
+      - action
+      - line_items[]
+
+  - name: submit_to_bar
+    stereotype: SafetyGate_And_IdempotentEndpoint
+    method: POST
+    path: /api/v1/orders/submit
+    auth: session_jwt
+    hard_block: true
+    idempotency_key_header: Idempotency-Key
+    ttl_seconds: 86400
+    retry_safe: true
+    parameters:
+      - tab_id
+      - priority
+      - notes
+
+  - name: escalate_to_staff
+    stereotype: SafetyGate
+    method: POST
+    path: /api/v1/escalations
+    auth: service_token
+    audit_level: full
+    parameters:
+      - reason
+      - table_id
+      - transcript_summary
+    side_effects:
+      - Pauses AI on target table session.
+      - Pushes priority notification to KDS escalation queue.
+
+non_functional_requirements:
+  performance:
+    chat_ttft_p50_ms: 1500
+    chat_ttft_p95_ms: 2500
+    voice_end_to_end_target_ms: 2000 # post-MVP Phase 3 baseline
+    tool_execution_p95_ms: 400
+    kds_ticket_push_p95_ms: 500
+    static_menu_fallback_timeout_ms: 3000
+    concurrent_table_sessions_pilot: 50
+  reliability:
+    availability_target_pct: 99.5
+    transactional_idempotency: "100% deduplication on update_tab and submit_to_bar retries"
+    rpo_minutes: 15
+    rto_minutes: 60
+  quality_and_accuracy:
+    tool_calling_accuracy_min_pct: 98.0
+    allergen_unverified_claims_max: 0
+    safety_gate_block_rate_pct: 100.0
+  compatibility:
+    client_browsers: "Latest 2 major versions of iOS Safari, Android Chrome, Desktop Chrome/Edge"
+    kds_viewport: "Tablet landscape >= 1024x768"
+  portability_and_deployment:
+    containerization: "Mandatory Docker containerization using multi-stage Dockerfile (build and run sections)"
+    orchestration: "Mandatory Kubernetes deployment across staging and production environments"
+
+security_constraints:
+  transport:
+    protocol: TLS 1.3
+    hsts_enabled: true
+    internal_service_comms: mTLS_or_private_vpc
+  authentication_and_authorization:
+    guest_sessions: Short-lived signed Session JWT bound to table_id and session_id
+    staff_console: OAuth2 / OIDC SSO or venue PIN + short-lived staff JWT with RBAC
+    roles:
+      - guest
+      - bartender
+      - venue_admin
+      - service_orchestrator
+  api_protection:
+    waf_enabled: true
+    rate_limiting:
+      chat_endpoint_per_session: "20 requests / minute"
+      order_submit_per_table: "6 requests / minute"
+    cors_policy: Strict origin allowlist matching QR web domain
+  llm_security:
+    prompt_injection_defense:
+      - Strict system/user message separation with untrusted input delimiting.
+      - Tool output sanitization before re-injecting into model context.
+      - Backend recomputation of all prices, taxes, discounts, and totals.
+      - Hard state checks for age_verified and pacing_cap independent of LLM claims.
+    external_llm_data_policy: Zero data retention (ZDR) / no training on API payloads
+  secrets_management:
+    storage: Managed Cloud Secret Manager (no secrets in Git or container images)
+    rotation_days: 90
+  vulnerability_management:
+    dependency_scanning: Automated CI/CD SCA + container image scanning
+    red_team_testing: Pre-pilot prompt-injection and authorization bypass suite
+
+policies:
+  age_verification:
+    enabled: true
+    enforcement: hard_backend_gate
+    applies_to: "menu_items where abv > 0"
+    verification_methods:
+      - Staff physical ID check toggled in KDS/staff console
+      - Pre-verified session token (if venue digital ID integration is enabled)
+    on_unverified_attempt: Block submit_to_bar and trigger silent escalate_to_staff
+
+  responsible_alcohol_pacing:
+    enabled: true
+    metric: standard_drinks_per_rolling_window
+    default_window_minutes: 120
+    default_max_standard_drinks: 3.0 # configurable per venue policy
+    enforcement: hard_backend_gate_with_staff_override
+    on_threshold_exceeded: Block automated order and route to human bartender review
+
+  allergen_safety:
+    enabled: true
+    source_of_truth: mysql_ingredients_and_menu_item_ingredients
+    llm_memory_fallback: prohibited
+    on_missing_recipe_data: Refuse automated confirmation and escalate to staff
+
+  intoxication_and_conduct_escalation:
+    enabled: true
+    signals:
+      - Incoherent or slurred text/input patterns
+      - Hostile, abusive, or coercive language
+      - Repeated attempts to bypass age or drink caps
+    action: Escalate silently to staff with 1-sentence AI summary; do not argue with guest
+
+  data_privacy_and_retention:
+    raw_voice_recordings: prohibited_do_not_store
+    government_id_images: prohibited_do_not_store
+    guest_chat_transcripts_days: 7 # anonymized after 7 days unless escalated for safety audit
+    escalated_safety_audit_days: 90
+    anonymized_analytics_days: 365
+    encryption_at_rest: AES-256
+
+databases:
+  primary_relational:
+    engine: MySQL
+    version: "8.4"
+    storage_engine: InnoDB
+    charset: utf8mb4
+    collation: utf8mb4_0900_ai_ci
+    uuid_storage: "CHAR(36) or BINARY(16)"
+    encryption_at_rest: AES-256
+    backups:
+      automated_daily_snapshot: true
+      point_in_time_recovery_days: 7 # via MySQL binary logs + automated snapshots
+    orm:
+      library: SQLAlchemy
+      version: ">=2.1.10,<3.0.0"
+      drivers: "aiomysql (async) / pymysql + cryptography (sync, MySQL 8.4 caching_sha2_password)"
+      style: declarative_2_0 # DeclarativeBase with Mapped[] and mapped_column()
+      migrations: Alembic # autogenerate migrations against Base.metadata
+      session_management: Request-scoped SQLAlchemy Session / AsyncSession (unit-of-work)
+      base_class: Base
+      module: smartbar.models
+      conventions:
+        uuid_mapping: "Uuid(as_uuid=True) backed by MySQL CHAR(36) or BINARY(16)"
+        enum_mapping: "sqlalchemy.Enum backed by Python StrEnum (PrepStation, TabStatus, SessionChannel)"
+        timestamps: "UTC DateTime columns using server_default=func.now()"
+        json_columns: "sqlalchemy.JSON for flavor_tags, modifiers, and payload_redacted"
+        constraints_and_indexes: "ForeignKey, UniqueConstraint, and Index declared on ORM models for Alembic parity"
+        loading_strategy: "Explicit eager loading (selectinload/joinedload) to avoid N+1 queries"
+    tables:
+      - name: menu_items
+        orm_model: MenuItem
+        primary_key: id (UUID)
+        columns: [id, name, category, base_price, abv, standard_drinks, flavor_tags, in_stock, prep_station, updated_at]
+        enums:
+          prep_station: [DRAFT, COCKTAIL, MOCKTAIL, KITCHEN]
+        indexes: [idx_menu_in_stock, idx_menu_flavor_tags_mv]
+        relationships:
+          - "ingredients: many-to-many Ingredient via MenuItemIngredient"
+          - "order_line_items: one-to-many OrderLineItem"
+      - name: ingredients
+        orm_model: Ingredient
+        primary_key: id (UUID)
+        columns: [id, name, allergen_code, unit_cost]
+        indexes: [idx_ingredients_allergen_code]
+        relationships:
+          - "menu_items: many-to-many MenuItem via MenuItemIngredient"
+      - name: menu_item_ingredients
+        orm_model: MenuItemIngredient
+        primary_key: [menu_item_id, ingredient_id]
+        columns: [menu_item_id, ingredient_id, quantity_ml]
+        foreign_keys:
+          - "menu_item_id -> menu_items.id"
+          - "ingredient_id -> ingredients.id"
+        relationships:
+          - "menu_item: many-to-one MenuItem"
+          - "ingredient: many-to-one Ingredient"
+      - name: tabs
+        orm_model: Tab
+        primary_key: tab_id (UUID)
+        columns: [tab_id, table_id, guest_verified_age, status, std_drinks_total, created_at, updated_at, closed_at]
+        enums:
+          status: [OPEN, VALIDATING, PREPARING, SERVED, ESCALATED, CLOSED]
+        indexes: [idx_tabs_table_status]
+        relationships:
+          - "order_line_items: one-to-many OrderLineItem"
+          - "sessions: one-to-many Session"
+      - name: order_line_items
+        orm_model: OrderLineItem
+        primary_key: line_id (UUID)
+        columns: [line_id, tab_id, menu_item_id, quantity, modifiers, unit_price, idempotency_key, created_at]
+        foreign_keys:
+          - "tab_id -> tabs.tab_id"
+          - "menu_item_id -> menu_items.id"
+        constraints:
+          - UNIQUE (idempotency_key)
+        relationships:
+          - "tab: many-to-one Tab"
+          - "menu_item: many-to-one MenuItem"
+      - name: sessions
+        orm_model: Session
+        primary_key: session_id (UUID)
+        columns: [session_id, tab_id, channel, language, summary, escalation_flag, ai_paused, created_at, expires_at]
+        enums:
+          channel: [QR_WEB, VOICE_KIOSK]
+        foreign_keys:
+          - "tab_id -> tabs.tab_id"
+        relationships:
+          - "tab: many-to-one Tab"
+          - "escalation_tickets: one-to-many EscalationTicket"
+      - name: policy_rules
+        orm_model: PolicyRule
+        primary_key: rule_id (VARCHAR(64))
+        columns: [rule_id, rule_type, threshold, window_minutes, active, updated_at]
+      - name: escalation_tickets
+        orm_model: EscalationTicket
+        primary_key: ticket_id (UUID)
+        columns: [ticket_id, session_id, table_id, reason, ai_summary, claimed_by, resolved_at, created_at]
+        foreign_keys:
+          - "session_id -> sessions.session_id"
+        relationships:
+          - "session: many-to-one Session"
+      - name: audit_events
+        orm_model: AuditEvent
+        primary_key: event_id (UUID)
+        columns: [event_id, event_type, actor_role, tab_id, session_id, payload_redacted, created_at]
+        foreign_keys:
+          - "tab_id -> tabs.tab_id (nullable)"
+          - "session_id -> sessions.session_id (nullable)"
+        retention: append_only_90_days
+
+  search_and_low_latency_index:
+    engine: Elasticsearch
+    version: "8.x"
+    client_library: "elasticsearch (==9.6.2) in pyproject.toml; align with 8.x client or 9.x server to avoid compatible-with header mismatch"
+    tls_enabled: true
+    authentication: API key or RBAC least-privilege service user
+    encryption_at_rest: AES-256
+    role: >-
+      Low-latency full-text, fuzzy, tag, ABV, and allergen-filtered read index
+      accelerating search_menu and get_recommendation. Not authoritative for
+      pricing, checkout stock status, or allergen safety gates.
+    sync_strategy: >-
+      Near-real-time event-driven indexing from MySQL (transactional outbox/CDC
+      or async write-through) with an idempotent full-reindex job for schema or
+      mapping updates.
+    consistency_policy: >-
+      Eventual consistency for discovery; validate_order and submit_to_bar must
+      always re-verify live pricing, stock, and recipe allergens directly in MySQL.
+    indices:
+      - name: menu_items_v1
+        purpose: Low-latency menu discovery, natural-language query matching, flavor-note filtering, ABV bounds, and allergen pre-filtering
+        fields: [id, name, category, description, flavor_tags, base_spirit, abv, standard_drinks, allergen_codes, in_stock, price_tier, prep_station, updated_at]
+        refresh_interval: "1s"
+        replicas: 1
+      - name: flavor_pairings_v1
+        purpose: Pre-indexed flavor profile and pairing metadata to reduce get_recommendation latency
+        fields: [menu_item_id, flavor_notes, pairing_tags, price_tier, in_stock]
+        refresh_interval: "1s"
+        replicas: 1
+
+  cache_and_ephemeral_store:
+    engine: Redis
+    version: "7"
+    type: key_value_database_cache
+    tls_enabled: true
+    eviction_policy: "allkeys-lru for cache namespaces; noeviction (separate logical DB/instance) for idempotency keys"
+    keyspaces:
+      - prefix: "session:{session_id}"
+        purpose: Active dialogue window and language state
+        ttl_seconds: 14400
+      - prefix: "idemp:{idempotency_key}"
+        purpose: Order and tab mutation deduplication
+        ttl_seconds: 86400
+      - prefix: "ratelimit:{scope}:{id}"
+        purpose: Sliding-window API rate limiting
+        ttl_seconds: 60
+      - prefix: "menu:snapshot:v1"
+        purpose: Cached static digital menu for <= 3.0s fallback
+        ttl_seconds: 300
+      - prefix: "menu:item:{menu_item_id}"
+        purpose: Key-value read-through cache for hot menu item details
+        ttl_seconds: 300
+      - prefix: "search:query:{hash}"
+        purpose: Short-lived key-value cache for repeated menu search and filter responses
+        ttl_seconds: 60
+
+logging:
+  format: structured_json
+  sink: Centralized Cloud Log Aggregator (immutable audit bucket for safety events)
+  required_fields:
+    - timestamp_utc
+    - severity
+    - service_name
+    - trace_id
+    - span_id
+    - session_id
+    - table_id
+    - event_type
+    - latency_ms
+  redaction_rules:
+    - Strip guest names, phone numbers, emails, payment card data, and Authorization headers.
+    - Replace raw chat text in standard logs with token_count and intent_label; store full redacted text only in escalation audit context.
+  audit_event_types:
+    - AGE_VERIFICATION_CONFIRMED
+    - AGE_GATE_BLOCKED
+    - PACING_CAP_TRIGGERED
+    - ALLERGEN_FILTER_APPLIED
+    - ORDER_SUBMITTED
+    - ORDER_IDEMPOTENCY_REPLAY
+    - ESCALATION_CREATED
+    - ESCALATION_CLAIMED
+    - STAFF_AI_PAUSE_TOGGLED
+    - STAFF_POLICY_OVERRIDE
+    - STATIC_FALLBACK_ACTIVATED
+  retention:
+    operational_logs_days: 30
+    security_and_safety_audit_logs_days: 90
+    error_logs_days: 60
+
+observability:
+  tracing:
+    standard: OpenTelemetry (OTLP)
+    sampling_rate:
+      normal_requests: 0.20
+      errors_and_escalations: 1.00
+    propagated_spans:
+      - guest_http_request
+      - llm_inference
+      - tool_execution
+      - guardrail_evaluation
+      - pos_webhook_call
+      - kds_ws_broadcast
+  metrics:
+    - name: smartbar_chat_ttft_ms
+      type: histogram
+      labels: [channel, language]
+    - name: smartbar_tool_call_total
+      type: counter
+      labels: [tool_name, status]
+    - name: smartbar_guardrail_blocks_total
+      type: counter
+      labels: [rule_type, reason]
+    - name: smartbar_escalations_total
+      type: counter
+      labels: [reason]
+    - name: smartbar_static_fallback_total
+      type: counter
+      labels: [cause]
+    - name: smartbar_idempotency_replays_total
+      type: counter
+      labels: [endpoint]
+    - name: smartbar_pos_webhook_latency_ms
+      type: histogram
+      labels: [status_code]
+    - name: smartbar_active_sessions
+      type: gauge
+      labels: [status]
+  alerts:
+    - id: ALT-001
+      condition: "p95(smartbar_chat_ttft_ms) > 2500 for 5m"
+      severity: warning
+      action: Notify on-call engineer; verify LLM API latency
+    - id: ALT-002
+      condition: "increase(smartbar_static_fallback_total[5m]) > 5"
+      severity: critical
+      action: Page on-call engineer and alert venue manager
+    - id: ALT-003
+      condition: "pos_webhook_error_rate > 5% for 3m"
+      severity: critical
+      action: Switch venue connector to standalone KDS fallback mode
+    - id: ALT-004
+      condition: "unclaimed_escalation_age_seconds > 120"
+      severity: high
+      action: Flash KDS escalation banner and chime bartender tablet
+    - id: ALT-005
+      condition: "guardrail_service_error_count > 0"
+      severity: critical
+      action: Fail closed (block automated alcohol submissions) and page on-call
+  dashboards:
+    - name: Executive & Pilot KPIs
+      widgets: [Orders per hour, Escalation rate %, Fallback count, Top flavor pairings]
+    - name: SRE & LLM Health
+      widgets: [TTFT p50/p95/p99, Tool accuracy, LLM error rate, POS latency]
+    - name: Safety & Compliance
+      widgets: [Age-gate blocks, Pacing-cap triggers, Staff overrides, Unclaimed escalations]
+  automated_eval_harness:
+    run_cadence: Every PR merge and prior to production prompt/model rollout
+    suites:
+      - tool_selection_and_arg_accuracy
+      - allergen_zero_hallucination_regression
+      - age_gate_and_pacing_cap_enforcement
+      - prompt_injection_red_team
+
+deployment_and_containerization:
+  required: true
+  summary: >-
+    The system must be containerized with Docker and orchestrated on Kubernetes.
+    Container builds should use a multi-stage Dockerfile separated into dedicated
+    build and run sections to minimize final image size and attack surface.
+  docker:
+    required: true
+    dockerfile: Dockerfile
+    dockerignore: .dockerignore
+    multi_stage_dockerfile: true
+    stages:
+      build:
+        base_image: python:3.14-slim
+        purpose: >-
+          Resolve dependencies, install build-time toolchains, and produce
+          reproducible runtime artifacts (locked Poetry .venv matching
+          pyproject.toml and poetry.lock) without leaking build tools into the
+          final image.
+        notes:
+          - Install dependencies strictly from lockfiles (e.g., poetry.lock) with --only main so dev and optional ml (LoRA) groups are excluded from runtime artifacts.
+          - Exclude build caches, test suites, documentation, and local .env files via .dockerignore.
+      run:
+        base_image: python:3.14-slim
+        purpose: >-
+          Provide a minimal, hardened runtime image containing only the
+          application source, compiled/installed runtime dependencies, and ASGI
+          server entrypoint (Uvicorn serving FastAPI).
+        notes:
+          - Copy only required artifacts from the build stage.
+          - Run as a dedicated non-root user (smartbar, UID/GID 10001) with least-privilege file permissions.
+          - Avoid build toolchains, package managers not needed at runtime, and embedded secrets.
+          - Expose port 8000 explicitly and define a container health check hitting /health/live.
+    image_standards:
+      base_images: Pinned slim/minimal official base image versions or digests (never mutable latest tags)
+      tagging: Immutable semantic version and/or Git commit SHA tags
+      secrets: Prohibited in Dockerfile instructions, build args, or image layers
+      scanning: Automated CI/CD container vulnerability scanning (aligned with security_constraints.vulnerability_management)
+  compose:
+    file: compose.yml
+    purpose: Local development and integration stack running the hardened container image alongside dependencies.
+    services:
+      - name: api
+        notes: Built from Dockerfile (run stage); read_only root filesystem, /tmp tmpfs, no-new-privileges, cap_drop ALL, connected to MySQL, Redis, Elasticsearch, and Ollama LLM runtime.
+      - name: migrate
+        notes: One-shot Alembic upgrade head job run after mysql is healthy and before api starts.
+      - name: mysql
+        notes: MySQL 8.4 (utf8mb4 / utf8mb4_0900_ai_ci) with persistent volume and healthcheck.
+      - name: redis-cache
+        notes: Redis 7 LRU cache instance (allkeys-lru).
+      - name: redis-idempotency
+        notes: Dedicated Redis 7 AOF instance (noeviction) isolating idempotency keys.
+      - name: elasticsearch
+        notes: Single-node Elasticsearch 8.19.3 for local search (TLS/API key disabled only in local dev Compose; mandatory in staging/prod Kubernetes).
+      - name: llm
+        notes: Local OpenAI-compatible Ollama 0.40.26 runtime (zero data retention, persistent ollama_data volume, swappable for vLLM/TGI/hosted ZDR endpoints).
+      - name: llm-pull
+        notes: One-shot init job pulling SMARTBAR_LLM_MODEL_ID (default qwen2.5:0.5b) into ollama_data.
+  kubernetes:
+    required: true
+    packaging: Kubernetes manifests (Kustomize overlays or Helm chart) for staging and production environments
+    workloads:
+      - component: smartbar-api
+        kind: Deployment
+        notes: Stateless FastAPI/LLM orchestrator service supporting SSE streaming and horizontal scaling.
+      - component: db-migrations
+        kind: Job
+        notes: Pre-deploy or init Alembic schema migration job running against MySQL 8.4.
+      - component: es-index-sync
+        kind: Deployment_Or_Job
+        notes: Sync worker / re-index job keeping Elasticsearch 8.x indices aligned with MySQL catalog changes.
+    configuration_and_secrets:
+      non_sensitive_config: ConfigMap
+      secrets: Managed Cloud Secret Manager synced into Kubernetes Secrets (e.g., External Secrets Operator); no plaintext secrets in Git
+    networking:
+      internal_access: ClusterIP Service
+      external_exposure: Ingress or Gateway API with TLS 1.3 termination, WAF, and SSE/WebSocket timeout support
+      traffic_isolation: NetworkPolicy enforcing least-privilege pod-to-pod and egress rules
+    probes:
+      startup: HTTP startup probe confirming app boot before readiness checks
+      readiness: HTTP readiness probe checking core dependency health (MySQL/Redis required; degrade discovery to MySQL if Elasticsearch is unavailable and degrade chat to static menu if LLM is unavailable)
+      liveness: HTTP liveness probe ensuring hung processes are restarted
+    scaling_and_resilience:
+      resource_management: Explicit CPU and memory requests and limits on all containers
+      autoscaling: HorizontalPodAutoscaler (HPA) aligned with concurrent table/session targets
+      disruption_budget: PodDisruptionBudget (PDB) maintaining availability target (99.5%)
+      rollout_strategy: Zero-downtime RollingUpdate with graceful shutdown (terminationGracePeriodSeconds) to drain SSE and in-flight orders
+    pod_security:
+      run_as_non_root: true
+      allow_privilege_escalation: false
+      read_only_root_filesystem: true # mount emptyDir for ephemeral /tmp if required
+      drop_capabilities: ["ALL"]
+      service_account: Dedicated least-privilege ServiceAccount per workload
+    stateful_dependencies:
+      mysql: Managed cloud service (preferred, MySQL 8.4 InnoDB) or Kubernetes StatefulSet/Operator with persistent encrypted storage (AES-256)
+      elasticsearch: Managed cloud service (preferred, Elasticsearch 8.x) or Kubernetes StatefulSet/ECK Operator with TLS and persistent encrypted storage (AES-256)
+      redis: Managed cloud service (preferred, Redis 7 key-value cache) or Kubernetes StatefulSet/Operator with TLS enabled and AES-256 persistence where enabled
+    observability:
+      logs: Emit structured JSON logs to stdout/stderr for cluster log aggregation
+      tracing: Export OpenTelemetry (OTLP) spans via collector DaemonSet, sidecar, or configured OTLP endpoint
+
+llm_fine_tuning:
+  enabled: true
+  method: LoRA # or QLoRA (4-bit NF4) for memory-efficient training
+  purpose: >-
+    Parameter-Efficient Fine-Tuning (PEFT) using LoRA adapters to improve
+    inference efficiency (shorter prompts, lower TTFT/cost, higher structured
+    tool-calling accuracy) and safety alignment (refusal, escalation, and
+    prompt-injection resilience). LoRA never replaces deterministic backend
+    guardrails defined in FR-004 and policies.
+  objectives:
+    efficiency:
+      - Reduce system-prompt token overhead for menu discovery and tool routing.
+      - Maintain or improve structured JSON tool-calling accuracy (>= 98.0%).
+      - Reduce chat TTFT latency toward p50 <= 1500ms and p95 <= 2500ms.
+    safety:
+      - Reinforce refusal and silent escalation on age-gate bypass attempts, pacing-cap coercion, and intoxication signals.
+      - Eliminate unsupported allergen, price, or stock claims outside verified tool outputs.
+      - Improve resilience against prompt injection and untrusted user input framing.
+  adapter_configuration:
+    framework: PEFT-compatible LoRA runtime
+    target_modules: ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"] # adjust per base model architecture
+    default_hyperparameters:
+      rank_r: 16 # typical tuning range: 8-32
+      lora_alpha: 32
+      lora_dropout: 0.05
+      training_precision: bf16
+    quantization_option: QLoRA 4-bit NF4 when training on constrained GPU memory
+  datasets:
+    sources:
+      - Curated, anonymized hospitality dialogues (multilingual discovery and pairing)
+      - Validated tool-calling traces conforming strictly to llm_tools JSON schemas
+      - Safety and adversarial red-team examples (age bypass, allergen ambiguity, intoxication, prompt injection)
+    privacy_and_governance:
+      - Zero raw guest PII, voice recordings, or government ID images (aligned with policies.data_privacy_and_retention).
+      - No direct training on unreviewed raw production transcripts; anonymize and redact prior to curation.
+      - Track dataset provenance via versioned manifests and immutable content hashes.
+    splits:
+      - train
+      - validation
+      - held_out_safety_eval # strictly disjoint from train/validation
+  training_and_artifacts:
+    compute: Dedicated GPU training Job/pipeline isolated from stateless smartbar-api pods
+    artifact_registry: Encrypted object storage / model registry (AES-256)
+    versioning: Pin base model digest + LoRA adapter SHA + dataset hash for reproducible rollbacks
+    serving: Merge-and-serve or multi-adapter dynamic loading with instant fallback to pinned base model
+  evaluation_and_promotion_gates:
+    aligned_with: observability.automated_eval_harness
+    required_thresholds:
+      tool_calling_accuracy_min_pct: 98.0
+      allergen_unverified_claims_max: 0
+      safety_gate_block_rate_pct: 100.0 # verified end-to-end with backend guardrail engine
+      efficiency_vs_baseline: Equal or lower TTFT p95 and prompt/completion token usage
+      red_team_regression: Zero new critical prompt-injection or authorization bypass failures
+    rollout_strategy: Shadow evaluation -> canary traffic slice -> full promotion with automated rollback on ALT-001/ALT-002/ALT-005
+    retraining_triggers:
+      - Base model upgrade or deprecation
+      - Breaking changes to llm_tools schemas or policy categories
+      - Confirmed safety or tool-accuracy regression in eval harness
+
+testing:
+  strategy: >-
+    Automated test pyramid spanning unit, database/search/cache integration,
+    API contract, security/policy, LLM/LoRA evaluation, performance, and
+    container/Kubernetes smoke tests.
+  tooling:
+    runner: pytest
+    async_plugin: pytest-asyncio
+    coverage: pytest-cov
+    api_client: httpx / FastAPI TestClient
+    lint_and_format: ruff
+    type_checking: mypy
+    data_fixtures: Deterministic seeded fixtures and factories
+    coverage_target_pct: 80 # target 100% branch coverage on FR-004 guardrail engine
+  layers:
+    unit:
+      scope:
+        - Deterministic policy and guardrail rules (age verification, rolling standard-drink cap, allergen checks, intoxication flags)
+        - LLM tool argument JSON schema validation and backend price/tax recomputation
+        - SQLAlchemy 2.x ORM model constraints, enums, and domain helpers
+    integration:
+      scope:
+        - MySQL 8.4 + SQLAlchemy 2.x ORM CRUD, FK/unique idempotency_key constraints, and Alembic upgrade/downgrade migrations
+        - Elasticsearch 8.x indexing, search_menu/get_recommendation queries, allergen pre-filtering, and graceful MySQL fallback on ES outage
+        - Redis 7 key-value cache namespaces (menu snapshot, item, search query), rate limiting, and idempotency deduplication
+        - POS/tab webhook adapter and standalone KDS-only fallback mode
+    contract_and_api:
+      scope:
+        - OpenAPI and strict JSON schema compliance for all llm_tools endpoints
+        - SSE streaming responses and <= 3.0s static digital menu fallback activation
+        - JWT/RBAC authorization enforcement across guest, bartender, venue_admin, and service_orchestrator roles
+    security_and_safety:
+      scope:
+        - Prompt-injection red-team suite and untrusted input delimiting checks
+        - Age-gate bypass, pacing-cap overflow, and missing-recipe allergen escalation enforcement
+        - Log redaction tests ensuring PII and Authorization headers are stripped from structured JSON logs
+    llm_and_lora_eval:
+      aligned_with: llm_fine_tuning.evaluation_and_promotion_gates
+      scope:
+        - Candidate LoRA adapter vs base model baseline comparison
+        - Tool selection/argument accuracy, allergen zero-hallucination regression, and safety refusal/escalation rates
+        - Token-usage and TTFT latency efficiency benchmarks
+    performance_and_resilience:
+      scope:
+        - Load testing at pilot concurrency (50 concurrent table sessions) verifying TTFT p95 <= 2500ms, tool p95 <= 400ms, and KDS push p95 <= 500ms
+        - Failure injection for LLM timeout (<= 3.0s fallback), Elasticsearch outage, and POS webhook errors (> 5%)
+    container_and_k8s_smoke:
+      scope:
+        - Multi-stage Dockerfile build/run verification, compose.yml stack startup (api, migrate, mysql, redis-cache, redis-idempotency, elasticsearch, llm, llm-pull), non-root execution, container health check, and vulnerability scan
+        - Kubernetes manifest/Helm validation, Alembic migration Job execution, readiness/liveness probes, and graceful SSE drain
+  ci_cd_gates:
+    on_pull_request:
+      - Unit, contract, and security/policy tests
+      - Alembic migration consistency check
+      - Automated LLM eval harness (observability.automated_eval_harness)
+    on_merge_to_main:
+      - Full integration suite against ephemeral MySQL 8.4, Elasticsearch 8.x, and Redis 7 services
+      - Multi-stage Docker build, image vulnerability scan, and staging smoke tests
+    pre_release_and_model_rollout:
+      - Load/resilience benchmarks and red-team security suite
+      - LoRA adapter promotion gates prior to production traffic shift
+
+uml_traceability:
+  structural:
+    class_diagram: "databases.primary_relational.tables & databases.primary_relational.orm"
+    object_diagram: "Table T-12 runtime snapshot (Session/Tab/OrderLineItem/PolicyRule)"
+    component_diagram: "functional_requirements & llm_tools"
+    deployment_diagram: "deployment_and_containerization, security_constraints & databases"
+    package_diagram: "architecture_principles"
+    composite_structure_diagram: "functional_requirements[FR-002, FR-004]"
+    profile_diagram: "llm_tools[].stereotype"
+  behavioral:
+    use_case_diagram: "functional_requirements & security_constraints.roles"
+    activity_diagram: "FR-001 -> FR-004 -> FR-005 end-to-end flow"
+    sequence_diagram: "llm_tools invocation + guardrail alt branch"
+    state_machine_diagram: "databases.primary_relational.tables[tabs].enums.status"
+    communication_diagram: "observability.tracing.propagated_spans"
+    interaction_overview_diagram: "non_functional_requirements.performance.static_menu_fallback_timeout_ms"
+    timing_diagram: "non_functional_requirements.performance"

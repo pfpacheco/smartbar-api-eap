@@ -1,0 +1,154 @@
+name: smartbar-api-eap
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-smartbar}
+      MYSQL_USER: ${MYSQL_USER:-smartbar}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-smartbar}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root-dev-only}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u$${MYSQL_USER} -p$${MYSQL_PASSWORD} --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  redis-cache:
+    image: redis:7-alpine
+    command: ["redis-server", "--maxmemory-policy", "allkeys-lru"]
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  redis-idempotency:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    ports:
+      - "6380:6379"
+    volumes:
+      - redis_idemp_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.19.3
+    environment:
+      discovery.type: single-node
+      # Local dev Compose disables ES auth/TLS; staging/prod Kubernetes must enforce TLS + API key/RBAC.
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+    ports:
+      - "9200:9200"
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:9200/_cluster/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  llm:
+    image: ollama/ollama:0.40.26
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    restart: unless-stopped
+
+  llm-pull:
+    image: ollama/ollama:0.40.26
+    environment:
+      OLLAMA_HOST: http://llm:11434
+      SMARTBAR_LLM_MODEL_ID: ${SMARTBAR_LLM_MODEL_ID:-qwen2.5:0.5b}
+    entrypoint: ["/bin/sh", "-c", "ollama pull \"$${SMARTBAR_LLM_MODEL_ID}\""]
+    depends_on:
+      llm:
+        condition: service_healthy
+    restart: "no"
+
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: run
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      SMARTBAR_DATABASE_URL: mysql+pymysql://${MYSQL_USER:-smartbar}:${MYSQL_PASSWORD:-smartbar}@mysql:3306/${MYSQL_DATABASE:-smartbar}
+    depends_on:
+      mysql:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: run
+    ports:
+      - "8000:8000"
+    environment:
+      SMARTBAR_ENVIRONMENT: ${SMARTBAR_ENVIRONMENT:-development}
+      SMARTBAR_LOG_LEVEL: ${SMARTBAR_LOG_LEVEL:-INFO}
+      SMARTBAR_JWT_SECRET_KEY: ${SMARTBAR_JWT_SECRET_KEY:-dev-only-change-me-in-secret-manager-32bytes}
+      SMARTBAR_DATABASE_URL: mysql+pymysql://${MYSQL_USER:-smartbar}:${MYSQL_PASSWORD:-smartbar}@mysql:3306/${MYSQL_DATABASE:-smartbar}
+      SMARTBAR_REDIS_ENABLED: "true"
+      SMARTBAR_REDIS_URL: redis://redis-cache:6379/0
+      SMARTBAR_REDIS_IDEMPOTENCY_URL: redis://redis-idempotency:6379/0
+      SMARTBAR_ELASTICSEARCH_ENABLED: "true"
+      SMARTBAR_ELASTICSEARCH_URL: http://elasticsearch:9200
+      SMARTBAR_LLM_ENABLED: "true"
+      SMARTBAR_LLM_BASE_URL: ${SMARTBAR_LLM_BASE_URL:-http://llm:11434/v1}
+      SMARTBAR_LLM_MODEL_ID: ${SMARTBAR_LLM_MODEL_ID:-qwen2.5:0.5b}
+      # 15s allows local CPU cold-start; production GPU/hosted target is 3.0s per spec NFR.
+      SMARTBAR_LLM_TIMEOUT_SECONDS: ${SMARTBAR_LLM_TIMEOUT_SECONDS:-15.0}
+      SMARTBAR_POS_STANDALONE_KDS_MODE: "true"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis-cache:
+        condition: service_healthy
+      redis-idempotency:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      elasticsearch:
+        condition: service_started
+      llm:
+        condition: service_started
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: unless-stopped
+
+volumes:
+  mysql_data:
+  redis_idemp_data:
+  es_data:
+  ollama_data:
